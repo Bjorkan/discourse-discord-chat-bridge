@@ -1,7 +1,7 @@
 en:
   site_settings:
-    telegram_bridge_enabled: "Enable the Discourse Chat <-> Telegram bridge."
-    telegram_bridge_bot_token: "Telegram Bot API token, issued by @BotFather."
-    telegram_bridge_webhook_secret: "Secret token validated against Telegram's X-Telegram-Bot-Api-Secret-Token header on incoming webhook requests."
-    telegram_bridge_mappings: "Channel mappings, one per line: chat_channel_id:telegram_chat_id:telegram_thread_id (telegram_thread_id may be left blank for a group without Topics)."
-    telegram_bridge_bot_user_id: "Internal: id of the Discourse user that Telegram-origin messages are posted as. Managed automatically."
+    discord_bridge_enabled: "Enable the Discord chat bridge."
+    discord_bridge_bot_token: "Discord bot token used for outgoing messages."
+    discord_bridge_gateway_secret: "Shared secret for authenticated gateway requests."
+    discord_bridge_user_id: "ID of a dedicated non-staff Discourse user with access to the mapped channels."
+    discord_bridge_mappings: "One-to-one mappings: Discourse channel ID:Discord channel ID."

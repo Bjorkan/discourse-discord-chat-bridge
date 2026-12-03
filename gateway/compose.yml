@@ -1,0 +1,6 @@
+services:
+  discord-gateway:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    init: true
