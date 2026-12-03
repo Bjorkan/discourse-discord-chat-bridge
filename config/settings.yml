@@ -1,21 +1,20 @@
-discourse_telegram_chat_bridge:
-  telegram_bridge_enabled:
+discourse_discord_chat_bridge:
+  discord_bridge_enabled:
     client: false
     default: false
-  telegram_bridge_bot_token:
+  discord_bridge_bot_token:
     client: false
     default: ""
     secret: true
-  telegram_bridge_webhook_secret:
+  discord_bridge_gateway_secret:
     client: false
     default: ""
     secret: true
-  telegram_bridge_mappings:
+  discord_bridge_user_id:
+    client: false
+    default: 0
+  discord_bridge_mappings:
     client: false
     default: ""
     type: list
     list_type: simple
-  telegram_bridge_bot_user_id:
-    client: false
-    default: ""
-    hidden: true

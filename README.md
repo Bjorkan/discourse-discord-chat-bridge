@@ -1,57 +1,19 @@
-# discourse-telegram-chat-bridge
+# Discourse Discord Chat Bridge
 
-Real-time, two-way bridge between [Discourse Chat](https://meta.discourse.org/t/discourse-chat/230881)
-and Telegram, with first-class support for Telegram forum topics.
-
-Each Discourse chat channel is mapped to a Telegram chat — either a plain
-group, or a specific topic in a supergroup with Topics enabled. A message
-posted on one side shows up on the other within a second or two.
+Two-way bridge between Discourse Chat and Discord guild text channels. This fork replaces the original transport entirely; it is a Discourse plugin plus a small Discord Gateway companion service.
 
 ## Features
 
-| | Discourse → Telegram | Telegram → Discourse |
-|---|---|---|
-| Text (with formatting) | ✅ real HTML formatting | ✅ entities → Markdown |
-| Replies | ✅ | ✅ |
-| Edits | ✅ | ✅ |
-| Deletions | ✅ | ❌ not possible (see below) |
-| Photos | ✅ `sendPhoto` / albums via `sendMediaGroup` | ✅ downloaded and re-uploaded |
-| Other files | ✅ `sendDocument` | ✅ documents, video, audio, voice |
-| Stickers | — | ✅ static as image; animated degrade to their emoji |
+- One-to-one channel mappings (Discord snowflakes are stored as strings).
+- Text, author attribution, replies where the target is already mapped, edits and deletions in both directions.
+- Discord bot and webhook messages are ignored; the dedicated Discourse user is excluded from outbound relays.
+- Long outbound text is split into Discord-sized chunks. Discord mentions are disabled, and inbound @mentions are neutralized.
+- Discord attachments are relayed as CDN links; Discourse uploads are not copied (an omission note is displayed).
+- Stored message IDs, per-message locks, Discord nonces and HTTP 429 retries reduce duplicate deliveries.
 
-- **Author attribution:** bots can't impersonate users on either platform,
-  so messages carry the author as a bold prefix — `**Maria:** hello` in
-  Discourse, **maria:** in Telegram (real bold via HTML parse mode, not
-  literal asterisks).
-- **Loop-safe:** messages posted by the bridge itself are never relayed
-  back.
-- **Idempotent by design:** all bridge jobs can safely run twice (Sidekiq
-  is at-least-once; Telegram redelivers unacknowledged webhooks) without
-  producing duplicate messages.
-- **Rate-limit aware:** Telegram allows ~20 messages/minute per group. On
-  HTTP 429 the job re-enqueues itself after exactly the wait Telegram asks
-  for (up to 5 attempts).
-- **Graceful degradation:** files too big for the Bot API (20 MB download
-  / 50 MB upload) become an `[file omitted: name (size)]` note instead of
-  a silent failure; unsupported formatting degrades to plain text.
+## Install
 
-### Known limitations
-
-- **Deletions in Telegram are not synced to Discourse.** The Telegram Bot
-  API has no deletion event — this is a platform limitation, not a
-  configuration issue.
-- Telegram only lets bots edit their own messages for 48 hours; Discourse
-  edits of older messages are not reflected on the Telegram side.
-- Attachment changes in a Discourse edit are not synced (the text part
-  is).
-- Reactions are not bridged.
-- One Discourse channel maps to one Telegram chat/topic (1:1). Discourse
-  chat *threads* are not mapped to Telegram topics; thread replies are
-  bridged flat.
-
-## Installation
-
-Add the repository to your container's `app.yml` like any other plugin:
+Add to your Discourse Docker app.yml under hooks.after_code:
 
 ```yaml
 hooks:
@@ -59,159 +21,55 @@ hooks:
     - exec:
         cd: $home/plugins
         cmd:
-          - git clone https://github.com/discourse/docker_manager.git
-          - git clone https://github.com/babylai/discourse-telegram-chat-bridge.git
+          - git clone https://github.com/Bjorkan/discourse-discord-chat-bridge.git
 ```
 
-Then rebuild:
+Rebuild with `cd /var/discourse && ./launcher rebuild app`. Enable Discourse Chat. Create a dedicated ordinary non-staff user (e.g. discord_bridge), with permission to chat in each mapped category; do not use a normal human account. Join the desired chat channels with this user.
 
-```bash
-cd /var/discourse
-./launcher rebuild app
-```
+Create an application and bot at https://discord.com/developers/applications. Enable **Message Content Intent** on the Bot page. Invite it using the bot scope, with View Channel, Send Messages, and Read Message History permissions on the desired channels only. Administrator and Manage Messages are not needed. Enable Discord Developer Mode and copy each channel ID.
 
-The plugin requires the Chat plugin (bundled with Discourse core) to be
-enabled.
+In Discourse Admin → Settings configure:
 
-## Setup
-
-### 1. Create the Telegram bot
-
-1. Create a bot via [@BotFather](https://t.me/BotFather) and copy the
-   token.
-2. **Disable privacy mode** (`/setprivacy` → Disable), or the bot will
-   only see `/commands`, not regular group messages. ⚠️ If the bot is
-   already in a group when you change this, remove and re-add it — the
-   change doesn't apply to existing memberships otherwise.
-3. Add the bot to your group as an **admin**. It needs
-   `can_delete_messages` for deletion sync, and admin status also
-   bypasses privacy mode.
-4. If you want to bridge into specific topics, enable **Topics** in the
-   group settings (this converts the group to a supergroup).
-
-### 2. Configure the site settings
-
-In Admin → Plugins → **Telegram Bridge**:
-
-| Setting | Purpose |
+| Setting | Value |
 |---|---|
-| `telegram_bridge_enabled` | Master on/off switch. |
-| `telegram_bridge_bot_token` | The token from @BotFather. |
-| `telegram_bridge_webhook_secret` | A random secret of your choosing (e.g. `openssl rand -hex 24`), validated on every incoming webhook request. |
-| `telegram_bridge_mappings` | The channel mappings — see step 4. |
+| discord_bridge_enabled | Enable after configuration |
+| discord_bridge_bot_token | Discord bot token |
+| discord_bridge_gateway_secret | Random shared secret, at least 32 characters (openssl rand -hex 32) |
+| discord_bridge_user_id | Numeric ID of dedicated Discourse account |
+| discord_bridge_mappings | One mapping per list entry: Discourse channel ID:Discord channel ID |
 
-### 3. Register the webhook
+Example mapping: `42:123456789012345678`. Only category channels are supported; duplicate or malformed mappings disable mapping resolution until fixed.
 
-The easiest way is through the plugin's own client, which sets the
-correct `allowed_updates` for you:
+## Gateway companion
 
-```bash
-cd /var/discourse
-./launcher enter app
-rails runner "puts DiscourseTelegramChatBridge::TelegramClient.new.set_webhook(
-  url: 'https://YOUR-SITE/telegram-bridge/webhook',
-  secret_token: SiteSetting.telegram_bridge_webhook_secret)"
+Run one gateway instance outside the Discourse Rails process. From the repository:
+
+```sh
+cd gateway
+cp .env.example .env
+# Edit .env (do not commit it; restrict permissions).
+chmod 600 .env
+docker compose up -d --build
+docker compose logs -f
 ```
 
-Verify with:
+Use the same bot token and shared secret as in Discourse, the HTTPS Discourse base URL, and a comma-separated allowlist of Discord channel IDs. Both allowlists must agree. No public inbound port is required on the companion. It connects to Discord's Gateway and sends authenticated HTTPS POSTs to /discord-bridge/events on Discourse. The plugin sends outbound messages through Discord's REST API.
 
-```bash
-rails runner "puts DiscourseTelegramChatBridge::TelegramClient.new.get_webhook_info.inspect"
-```
+## Verify
 
-`url` must match your site and `allowed_updates` must list **both**
-`message` and `edited_message`.
-
-> ⚠️ `allowed_updates` is a property of the webhook registration stored
-> at Telegram, not of this plugin's code. If you register the webhook
-> manually (e.g. with curl) and omit `edited_message`, Telegram will
-> silently never deliver edits — no error is logged anywhere. Re-running
-> `set_webhook` fixes it.
-
-### 4. Map channels
-
-Type `/id` in any group or topic the bot can see — mapped or not. The bot
-replies with the `chat_id`, the `message_thread_id` (inside a topic), and
-a ready-to-paste mapping line.
-
-Each line of `telegram_bridge_mappings` bridges one channel:
-
-```
-chat_channel_id:telegram_chat_id:telegram_thread_id
-```
-
-- `chat_channel_id` — the Discourse chat channel id, i.e. the number at
-  the end of the channel URL `/chat/c/<slug>/<id>`. Always positive.
-- `telegram_chat_id` — the Telegram chat id from `/id`. Negative for
-  groups/supergroups.
-- `telegram_thread_id` — the topic id from `/id`. Leave blank for the
-  General topic or a plain group without Topics.
-
-Example — two channels into topics of one supergroup, one into a plain
-group:
-
-```
-42:-1001111111111:7
-43:-1001111111111:9
-7:-1002222222222
-```
-
-Lines with swapped or invalid fields are rejected and logged, not
-silently accepted. On every boot and mapping change the plugin logs one
-summary line — grep your logs for `active mappings` to confirm what is
-actually bridged:
-
-```
-[discourse-telegram-chat-bridge] active mappings: channel 42 <-> chat -1001111111111 thread 7; ...
-```
-
-### 5. Verify
-
-Send a message in the Discourse channel and one in the Telegram chat.
-Both should appear on the opposite side within a couple of seconds. If
-nothing happens, check in order: the `active mappings` log line, the
-webhook info from step 3, and privacy mode from step 1.
-
-## How it works
-
-- **Outgoing:** the plugin subscribes to Discourse's chat events
-  (`:chat_message_created` / `edited` / `trashed` / `restored`). A Sidekiq
-  job renders the message to Telegram's HTML subset and calls the Bot API.
-  Long messages are split at the 4096-character limit; attachments are
-  uploaded as bytes (so login-protected sites work).
-- **Incoming:** Telegram POSTs to `/telegram-bridge/webhook`, validated
-  via the `X-Telegram-Bot-Api-Secret-Token` header. The request is
-  acknowledged immediately; a Sidekiq job posts the message via
-  `ChatSDK::Message.create` as a dedicated bot user, downloading any media
-  via `getFile` first.
-- A small `telegram_bridged_messages` table maps message ids across the
-  two platforms, which is what makes replies, edits, and deletions work.
-- All Telegram I/O happens in background jobs — never in the request
-  cycle.
-
-See [DESIGN.md](DESIGN.md) for the full design notes and the reasoning
-behind the trade-offs.
-
-## Privacy considerations
-
-Content from bridged channels leaves your Discourse instance and is
-stored with Telegram (and vice versa). If your site or channels are
-private, make sure the members of bridged channels know. Only channels
-explicitly listed in the mappings are ever bridged.
+Send a text message each way, reply to an already mirrored message, edit it and delete it. Confirm no loops, no mass mentions, and that unmapped channels are ignored. Test with private test channels first; access permissions are independent across the two platforms, so inform users and audit both memberships before enabling.
 
 ## Development
 
-Clone into your Discourse checkout's `plugins/` directory. A full Rails
-restart is required after any Ruby change — the dev file watcher only
-covers JS/HBS/SCSS.
-
-```bash
-bin/rspec plugins/discourse-telegram-chat-bridge/spec
-bundle exec rubocop --force-exclusion plugins/discourse-telegram-chat-bridge/
+```sh
+node --test gateway/relay.test.mjs
+node --check gateway/index.mjs
+# inside a Discourse development checkout:
+bin/rspec plugins/discourse-discord-chat-bridge/spec
 ```
 
-Bug reports and pull requests are welcome.
+## Limitations
 
-## License
+This initial port needs end-to-end testing against a real Discourse and Discord server before production. Gateway queues are in memory, not durable; missed events during outages are not backfilled. Discord CDN attachment URLs can expire; no binary transfer, reactions, thread mirroring, rich embed conversion, identity mapping or moderation sync beyond relayed message deletion. Long Markdown blocks may split mid-formatting. Discord replies to missing targets degrade to normal messages. Discord-side deletion of a bot-authored outbound copy does not delete the original Discourse message. Changes to channel mappings do not migrate historical messages; stop the bridge and review existing mappings before remapping. Repeated failures are logged rather than silently retried forever. Rate-limit retries and nonces mitigate, but cannot guarantee exactly-once delivery across network failures. Discourse chat permissions and length limits still apply.
 
-MIT, see [LICENSE](LICENSE).
+License: MIT (see LICENSE; original copyright retained).

@@ -3,4 +3,4 @@ en:
     admin:
       site_settings:
         categories:
-          discourse_telegram_chat_bridge: "Telegram Bridge"
+          discourse_discord_chat_bridge: "Discord Chat Bridge"
